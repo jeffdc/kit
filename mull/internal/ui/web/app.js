@@ -4,7 +4,7 @@ import { api, esc, enc, item, plan, when, section, wr, md, wire, toast } from '.
 import { surface, hill, stateTag, projectTabs } from './surface.js';
 
 const app = document.getElementById('app'), rail = document.getElementById('rail');
-let project = '';
+let project = '', shown = '', seq = 0;
 
 const tb = (crumbs, name, fields) => `<header class="tb"><div class="pj"><div class="crumbs">${crumbs}</div><h1${name.length > 40 ? ' class="long"' : ''}>${esc(name)}</h1></div>
 ${fields.filter(f => f[1] !== '' && f[1] != null).map(([l, v]) => `<div class="f"><span class="lab">${l}</span><div class="v">${v}</div></div>`).join('')}</header>`;
@@ -76,9 +76,10 @@ ${pl.doc ? section('The plan', `<div class="prose">${md(pl.doc)}</div>`) : ''}</
 
 // The rail: every project, always on screen, so switching is one click.
 // If the list can't be read, the last one stays.
-async function drawRail(all, p) {
+async function drawRail(all, p, n) {
   let projects;
   try { ({ projects } = await all); } catch { return; }
+  if (n !== seq) return;
   const calls = projects.reduce((a, x) => a + (x.summary?.calls || 0), 0);
   const row = (href, on, name, x) => `<a href="${href}"${on ? ' class="on" aria-current="page"' : ''}${x?.error ? ` title="Can’t read it: ${esc(x.error.error)}"` : ''}>
 <span class="nm${x?.error ? ' faint' : ''}">${esc(name)}</span>${x?.summary?.active ? `<i class="live" title="${x.summary.active} active"></i>` : ''}${(x ? x.summary?.calls : calls) ? `<span class="ask">${x ? x.summary.calls : calls}</span>` : ''}</a>`;
@@ -88,16 +89,22 @@ async function drawRail(all, p) {
 async function route() {
   const [p = '', kind = '', ref = ''] = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
   project = p;
-  const all = api('projects');
-  drawRail(all, p);
+  const n = ++seq, all = api('projects');
+  drawRail(all, p, n);
   const page = !p ? pages.list(all) : !kind ? pages.surface(p) : kind === 'rules' ? pages.rules(p) : kind === 'queue' ? pages.queue(p)
     : kind === 'plan' ? pages.plan(p, ref) : kind === 'item' ? pages.item(p, ref) : Promise.reject(new Error('No page ' + location.hash));
+  let html;
   try {
-    const html = await page;
-    app.innerHTML = html;
+    html = await page;
   } catch (err) {
-    app.innerHTML = tb(p ? pjCrumb(p) : home, 'Can’t show this', []) + `<div class="page"><p class="note">${esc(err.message)}</p></div>`;
+    html = tb(p ? pjCrumb(p) : home, 'Can’t show this', []) + `<div class="page"><p class="note">${esc(err.message)}</p></div>`;
   }
+  if (n !== seq) return;
+  // Redrawing the same page keeps its folds open.
+  const folds = location.hash === shown ? [...app.querySelectorAll('details[open] h2')].map(h => h.textContent) : [];
+  app.innerHTML = html;
+  for (const d of app.querySelectorAll('details')) if (folds.includes(d.querySelector('h2')?.textContent)) d.open = true;
+  shown = location.hash;
   document.title = app.querySelector('h1').textContent + ' · mull';
 }
 
@@ -109,6 +116,31 @@ app.addEventListener('click', async e => {
   try { await api(`projects/${enc(project)}/seen`, {}); toast('Marked seen'); route(); } catch (err) { b.disabled = false; toast('Not saved: ' + err.message); }
 });
 addEventListener('hashchange', () => { route(); scrollTo(0, 0); });
-// Coming back to the tab redraws it, unless a form is open.
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !app.querySelector('form.wform:not([hidden]) input:not(:placeholder-shown)')) route(); });
+
+// Redraw for news, but not under the human's hands: not while they type,
+// have a form open, or a write is armed or saving; try again shortly.
+const busy = () => app.querySelector('form.wform:not(.cap):not([hidden]), form.wform input:not(:placeholder-shown), .btn.armed, .btn.pending')
+  || (app.contains(document.activeElement) && document.activeElement.matches('input, select, textarea'));
+let later;
+function refresh() {
+  clearTimeout(later);
+  if (document.hidden) return;
+  if (busy()) later = setTimeout(refresh, 3000);
+  else route();
+}
+// Coming back to the tab redraws it.
+document.addEventListener('visibilitychange', refresh);
+
+// Live: the server says hello with its build on every (re)connect, and
+// change when the registry or a mull branch moves. A new build reloads the
+// page onto it.
+let build = '';
+const live = new EventSource('/api/events');
+live.addEventListener('hello', e => {
+  const b = JSON.parse(e.data).build;
+  if (build && b !== build) location.reload();
+  else if (build) refresh();
+  build = b;
+});
+live.addEventListener('change', refresh);
 route();

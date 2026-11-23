@@ -111,7 +111,8 @@ On macOS, --install runs it at login instead, as a LaunchAgent
 it. It runs this mull binary with --port and with your PATH and
 XDG_CONFIG_HOME as they are now. After upgrading mull, run --install again
 (make install does it for you when the agent is installed); open pages
-reload themselves onto the new build when they reconnect.`,
+reload themselves onto the new build when they reconnect, and redraw when
+a repository's mull data changes.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			switch {
@@ -145,7 +146,10 @@ reload themselves onto the new build when they reconnect.`,
 
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			srv := &http.Server{Handler: ui.Handler(registry.Repos), ReadHeaderTimeout: 10 * time.Second}
+			// Requests end with ctx, so an open page's event stream doesn't hold up
+			// the shutdown.
+			srv := &http.Server{Handler: ui.Handler(registry.Repos, Version), ReadHeaderTimeout: 10 * time.Second,
+				BaseContext: func(net.Listener) context.Context { return ctx }}
 			done := make(chan error, 1)
 			go func() { done <- srv.Serve(ln) }()
 			select {

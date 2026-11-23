@@ -47,6 +47,9 @@ func Open(dir string) (*Mull, error) {
 // Worktree is this working tree's path: the caller's identity.
 func (m *Mull) Worktree() string { return m.repo.Worktree() }
 
+// Head is the commit the mull branch points at: every write moves it.
+func (m *Mull) Head() (string, error) { return m.store.Head() }
+
 // MainWorktree is the repository's main working tree.
 func (m *Mull) MainWorktree() string { return m.repo.MainWorktree() }
 

@@ -40,13 +40,16 @@ var uiOps = map[string]bool{"accept": true, "decide": true, "send back": true, "
 	"bug": true, "idea": true, "plan agree": true, "plan close": true}
 
 // Handler serves the UI and the API. It reads the registry on every
-// request, so new repositories show up without a restart.
-func Handler(repos Repos) http.Handler {
+// request, so new repositories show up without a restart. version is the
+// build's, which pages reload onto when it changes.
+func Handler(repos Repos, version string) http.Handler {
 	static, err := fs.Sub(web, "web")
 	if err != nil {
 		panic(err)
 	}
 	mux := http.NewServeMux()
+	live := &watcher{repos: repos}
+	mux.HandleFunc("GET /api/events", live.events(buildID(version, static)))
 	mux.HandleFunc("GET /api/projects", func(w http.ResponseWriter, r *http.Request) {
 		paths, err := repos()
 		if err != nil {
