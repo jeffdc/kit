@@ -1,31 +1,42 @@
 #!/usr/bin/env bash
-# Install the OMP guard hook. OMP skips symlinks in its hooks folder, so the
-# hook is copied, not linked: run this again after changing hooks/guards.ts.
+# Install the OMP hooks (every hooks/*.ts except tests). OMP skips symlinks in
+# its hooks folder, so hooks are copied, not linked: run this again after
+# changing a hook, with --force to replace an installed copy that differs.
 set -euo pipefail
 
-SRC="$(cd "$(dirname "$0")" && pwd)/hooks/guards.ts"
+SRC_DIR="$(cd "$(dirname "$0")" && pwd)/hooks"
 AGENT_DIR="$HOME/.omp/agent"
-DST="$AGENT_DIR/hooks/pre/guards.ts"
+DST_DIR="$AGENT_DIR/hooks/pre"
 CONFIG="$AGENT_DIR/guards.json"
+FORCE="${1:-}"
+status=0
 
-mkdir -p "$(dirname "$DST")"
+mkdir -p "$DST_DIR"
 
-if [ -L "$DST" ]; then
-  echo "WARNING  $DST is a symlink; OMP skips symlinks, so the guard is not loaded. Replace it with a copy."
-  exit 1
-elif [ ! -e "$DST" ]; then
-  cp "$SRC" "$DST"
-  echo "installed guards.ts"
-elif cmp -s "$SRC" "$DST"; then
-  echo "ok       guards.ts (up to date)"
-elif [ "${1:-}" = "--force" ]; then
-  cp "$SRC" "$DST"
-  echo "updated  guards.ts"
-else
-  echo "WARNING  $DST differs from hooks/guards.ts; run with --force to replace it"
-  exit 1
-fi
+for src in "$SRC_DIR"/*.ts; do
+  name="$(basename "$src")"
+  case "$name" in *.test.ts) continue ;; esac
+  dst="$DST_DIR/$name"
+
+  if [ -L "$dst" ]; then
+    echo "WARNING  $dst is a symlink; OMP skips symlinks, so it is not loaded. Replace it with a copy."
+    status=1
+  elif [ ! -e "$dst" ]; then
+    cp "$src" "$dst"
+    echo "installed $name"
+  elif cmp -s "$src" "$dst"; then
+    echo "ok       $name (up to date)"
+  elif [ "$FORCE" = "--force" ]; then
+    cp "$src" "$dst"
+    echo "updated  $name"
+  else
+    echo "WARNING  $dst differs from hooks/$name; run with --force to replace it"
+    status=1
+  fi
+done
 
 if [ ! -f "$CONFIG" ]; then
   echo "note     no $CONFIG, so no extra directories are protected"
 fi
+
+exit "$status"

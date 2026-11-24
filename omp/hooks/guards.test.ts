@@ -59,6 +59,14 @@ describe("bash deny", () => {
 		"ls /srv/secret/db",
 		"echo $(cat .env)",
 		"bash -c 'git add -A'",
+		"omp auth export",
+		"omp auth export > creds.json",
+		"~/.bun/bin/omp auth export",
+		"omp auth-broker token",
+		"sqlite3 ~/.omp/agent/agent.db 'select * from auth_credentials'",
+		"cp ~/.omp/agent/agent.db /tmp/x",
+		"strings agent.db-wal",
+		"cat ~/.omp/auth-broker.token",
 	])("%s", async (c) => expect(await bash(c)).toBe("deny"));
 
 	test("bare push on main", async () => expect(await bash("git push", fakeExec("main"))).toBe("deny"));
@@ -132,6 +140,11 @@ describe("bash allow", () => {
 		"gh pr list",
 		"mix ecto.migrate",
 		"grep -r 'process.env' assets/",
+		"omp models",
+		"omp auth import creds.json",
+		"ls ~/.omp/agent",
+		"cat ~/.omp/agent/config.yml",
+		"sqlite3 app.db .tables",
 	])("%s", async (c) => expect(await bash(c)).toBe("allow"));
 });
 
@@ -139,6 +152,11 @@ describe("file tools", () => {
 	test("read .env denied", async () => expect(await level("read", { path: "/x/.env" })).toBe("deny"));
 	test("read .env.prod denied", async () => expect(await level("read", { path: ".env.prod" })).toBe("deny"));
 	test("read .env with selector denied", async () => expect(await level("read", { path: ".env:1-5" })).toBe("deny"));
+	test("read agent.db denied", async () => expect(await level("read", { path: "~/.omp/agent/agent.db" })).toBe("deny"));
+	test("read agent.db sqlite selector denied", async () => expect(await level("read", { path: "/home/u/.omp/agent/agent.db:auth_credentials" })).toBe("deny"));
+	test("read other sqlite db allowed", async () => expect(await level("read", { path: "priv/app.db:users" })).toBe("allow"));
+	test("eval reading agent.db denied", async () =>
+		expect(await level("eval", { language: "py", code: "import sqlite3; sqlite3.connect('/home/u/.omp/agent/agent.db')" })).toBe("deny"));
 	test("read .env.example allowed", async () => expect(await level("read", { path: ".env.example" })).toBe("allow"));
 	test("read normal file allowed", async () => expect(await level("read", { path: "lib/gallformers.ex" })).toBe("allow"));
 	test("grep list with .env denied", async () => expect(await level("grep", { pattern: "KEY", path: "lib; .env" })).toBe("deny"));
