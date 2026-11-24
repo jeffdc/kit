@@ -29,8 +29,12 @@ const cmd = (words: string) => new RegExp(`${CMD_START}(?:\\S*/)?(?:${words})(?=
 // git, optionally with global flags (-C dir, -c k=v, --no-pager...) before the subcommand.
 const git = (sub: string) => new RegExp(`${CMD_START}git(?:\\s+(?:-[Cc]\\s+\\S+|--?[\\w-]+(?:=\\S+)?))*\\s+(?:${sub})`, "m");
 
-const SECRET_FILE = String.raw`(?:^|[\s'"=:/<>])(?:\.env(?:\.(?!example\b|sample\b|template\b|dist\b)[\w.-]+)?|\.envrc\.local)(?=$|[\s'";|&)>])`;
+// Secret files: the .env family, plus OMP's credential store (agent.db, which
+// holds every provider key and login) and its broker tokens. ":" ends a path
+// too, so read-tool selectors such as "agent.db:auth_credentials" match.
+const SECRET_FILE = String.raw`(?:^|[\s'"=:/<>])(?:\.env(?:\.(?!example\b|sample\b|template\b|dist\b)[\w.-]+)?|\.envrc\.local|agent\.db(?:-wal|-shm|-journal)?|auth-(?:broker|gateway)\.token)(?=$|[\s'";|&)>:])`;
 const SECRET_FILE_RE = new RegExp(SECRET_FILE, "m");
+const SECRET_REASON = "secret files (.env, OMP's agent.db and tokens) may not be read or touched by the agent";
 
 // ---------------------------------------------------------------------------
 // Protected directories (from guards.json)
@@ -72,7 +76,8 @@ const SHELL_DENY: Array<[RegExp, string]> = [
 	[new RegExp(`${CMD_START}(?:env|set|export|export\\s+-p|declare\\s+-[a-zA-Z]*[xp][a-zA-Z]*|typeset\\s+-[a-zA-Z]*x|compgen\\s+-[ev])\\s*(?=$|[;&|>)])`, "m"), "printing the environment is not allowed (secrets)"],
 	[new RegExp(`${CMD_START}(?:\\/bin\\/)?ps\\b[^;&|\\n]*[eE]`, "m"), "ps with environment output is not allowed (secrets)"],
 	[new RegExp(`${CMD_START}direnv\\s+(?:export|dump|show_dump)\\b`, "m"), "direnv export prints secret values"],
-	[SECRET_FILE_RE, ".env files may not be read or touched by the agent"],
+	[new RegExp(`${CMD_START}(?:\\S*/)?omp\\s+(?:auth\\s+export|auth-broker\\s+token|auth-gateway\\s+token)\\b`, "m"), "printing stored provider credentials is not allowed"],
+	[SECRET_FILE_RE, SECRET_REASON],
 ];
 
 const SHELL_ASK: Array<[RegExp, string]> = [
@@ -177,12 +182,12 @@ async function evaluate(
 			return shell;
 		}
 		case "edit":
-			if (pathArgs(input).some(isSecretPath)) return { level: "deny", reason: ".env files may not be read or touched by the agent" };
+			if (pathArgs(input).some(isSecretPath)) return { level: "deny", reason: SECRET_REASON };
 			if (editDeletesOrMoves(input)) return { level: "ask", reason: "edit deletes or moves a file" };
 			if (typeof input.input === "string") {
 				// Patch header lines name the files: "*** Update File: p" (apply_patch), "[p#TAG]" (hashline).
 				const headers = input.input.split("\n").filter((l) => /^(?:\*\*\*|\[)/.test(l)).map((l) => l.replace(/^\*\*\* [\w ]+:\s*|^\[|#[^\]]*\]$|\]$/g, ""));
-				if (headers.some(isSecretPath)) return { level: "deny", reason: ".env files may not be read or touched by the agent" };
+				if (headers.some(isSecretPath)) return { level: "deny", reason: SECRET_REASON };
 				if (headers.some(isProtected)) return { level: "deny", reason: PROTECTED_REASON };
 			}
 			return undefined;
@@ -192,7 +197,7 @@ async function evaluate(
 		case "glob":
 		case "ast_grep":
 		case "ast_edit":
-			if (pathArgs(input).some(isSecretPath)) return { level: "deny", reason: ".env files may not be read or touched by the agent" };
+			if (pathArgs(input).some(isSecretPath)) return { level: "deny", reason: SECRET_REASON };
 			return undefined;
 		case "github": {
 			const op = String(input.op ?? "");
