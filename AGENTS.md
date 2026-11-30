@@ -8,7 +8,7 @@ Guidance for any coding agent working in kit, a monorepo of small, independent t
 - **cd2beets/**: safely rip audio CDs into a beets library (Python)
 - **flint/**: quick capture to Obsidian, tagged by project (Go)
 - **forage/**: personal book library, a Go server and PWA (Go)
-- **mull/**: the record of a program run with agents: plans, phases, items, a backlog, and an inbox (Go)
+- **mull/**: track ideas and features ("matters") for solo projects, stored in `.mull/` (Go)
 - **omp/**: personal configuration for the OMP coding agent: the safety guard and fallback log hooks (TypeScript)
 - **skills/**: agent skills, reference guides for techniques and workflows (Markdown)
 - **watchmen/**: time tracking and invoice generation (Go)

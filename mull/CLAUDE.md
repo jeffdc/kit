@@ -1,39 +1,66 @@
-# mull
+# CLAUDE.md
 
-Guidance for any agent working on mull's code. The design is `docs/redesign.md`. Read it before changing behaviour.
+This file provides guidance to Claude Code when working with code in this repository.
 
-## What mull is
-
-The record of a program run with agents, kept on a dedicated git branch (`mull`) in the project's repo: plans, phases and items; the agents' queue of bugs and ideas; and an inbox of what needs the human (questions with a default, reviews of high-risk work). Beside it in the repo: RULES.md, the rulebook. mull runs the work through git (branches, worktrees, landing) and shows the human one surface: `mull status` or `mull serve`.
-
-## Rules
-
-- **Any LLM, any harness.** No feature may depend on Claude Code, Codex or any other harness. The only interfaces are the CLI and git.
-- **Never touch the working tree or the real index** when writing mull data. All writes go through `internal/store` (git plumbing plus a compare-and-swap on `refs/heads/mull`).
-- **The store writes, and sync pushes, only `refs/heads/mull`.** It's a constant (`store.Ref`), and must stay one.
-- **The runner writes local code branches only, never the release branch, and never pushes.** `start` makes an item's branch and worktree (and the target, from the release branch, if it's missing), `done` and `accept` fast-forward the target, and pruning removes merged worktrees and their branches. Changed with Jeff on 2026-11-23 for the redesign (`docs/redesign.md`).
-- **Installed as `mull`** with `make install` (cutover done 2026-11-09). The old binary is kept as `mull1` for reading old `.mull/` data.
-
-## Layout
-
-- `cmd/`: the Cobra CLI. Thin: it parses flags and prints; the logic lives in `internal/core`.
-- `internal/core`: mull itself: records, plans, phases, items, the inbox, done (checks, rules, risk), the runner (branches, worktrees, landing), the surface, the map and audits, batch and sync.
-- `internal/git`: runs the `git` CLI. Every git call goes through here.
-- `internal/store`: the `mull` branch: load a snapshot, update with compare-and-swap and retry.
-- `internal/gittest`: throwaway repos and worktrees for tests, isolated from global git config.
-- `internal/registry`, `internal/seen`, `internal/human`: per-machine state in `~/.config/mull/` (registered repositories, the human's last look, their name), never on the mull branch.
-- `internal/launchagent`: `mull serve --install`, the macOS LaunchAgent.
-- `internal/ui`: `mull serve`, the human's web UI: a small Go server and plain JS in `web/`, embedded. Read `docs/serve/DESIGN.md` before changing it.
-- `internal/guide`: the guides `mull guide` prints.
-
-## Build and test
+## Build Commands
 
 ```bash
-make build      # ./mull
-make test       # go test ./...
-make fmt vet
+make all           # fmt, vet, test, build (default)
+make build         # Build binary (outputs ./mull)
+make build-tui     # Build TUI binary (outputs ./mull-tui)
+make install       # Install to GOBIN
+make test          # Run all tests (go test -v ./...)
+make fmt           # Format code (gofmt -s -w)
+make vet           # Run go vet
 ```
 
-To try a UI change, run `mull serve` with `HOME` and `XDG_CONFIG_HOME` pointing at a scratch directory, so the real registry and last look are never touched. Don't start, kill or `pkill` servers at the prompt.
+Run a single test: `go test -v ./internal/storage -run TestName`
 
-Tests always use temporary repositories (`gittest.NewRepo`). Never run tests against a real repository's `mull` branch.
+## Architecture
+
+Mull is a CLI tool for tracking ideas and features ("matters") for solo projects. LLMs are the primary consumer via Claude Code skills. All output is JSON to stdout, errors as JSON to stderr.
+
+Data is stored in `.mull/` at the repo root, version controlled alongside the project.
+
+### Package Structure
+
+- `cmd/` - CLI commands using Cobra framework
+- `cmd/mull-tui/` - Bubble Tea TUI entry point
+- `internal/model/` - Data structures (Matter, Docket)
+- `internal/storage/` - File-based persistence layer (.mull/ directory)
+- `internal/tui/` - Bubble Tea TUI (matters list, docket, detail, file watcher)
+
+### Key Patterns
+
+**Global Store**: Root command initializes a global `store *storage.Store` in `PersistentPreRunE`. All subcommands access this.
+
+**Matter Files**: Each matter is a markdown file with YAML frontmatter stored at `.mull/matters/<4-char-hash>-<slug>.md`.
+
+**JSON Output**: All commands output JSON to stdout. Errors go to stderr as `{"error": "message"}`.
+
+**Auto-Init**: Running any command in a repo without `.mull/` creates the directory structure automatically.
+
+**Bidirectional Links**: Relationship mutations update both sides atomically with rollback on failure.
+
+### Data Layout
+
+```
+.mull/
+  matters/
+    ab3f-add-an-rss-feed.md
+    c7d1-dark-mode.md
+  docket.yml
+  config.yml    # optional
+```
+
+## Testing
+
+Always use `t.TempDir()` for test isolation. Never operate on real `.mull/` directories in tests.
+
+## Wrap
+
+When wrapping up:
+1. `git status` to check changes
+2. Commit with appropriate message
+3. Push to remote
+4. `make install` to update local binary
